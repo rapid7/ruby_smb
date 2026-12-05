@@ -87,8 +87,9 @@ module RubySMB
             session.signing_required = request.security_mode.signing_required == 1 || (!session.is_guest && !session.is_anonymous)
 
             response.smb2_header.credits = 32
-            @cipher_id = 0 if session.is_anonymous || session.is_guest # disable encryption for anonymous users and guest users which have a null session key
-            response.session_flags.encrypt_data = 1 unless @cipher_id == 0
+            # encryption is not used for anonymous and guest users because they have a null session key, this is a
+            # per-session decision and must not modify the connection's negotiated cipher
+            response.session_flags.encrypt_data = 1 unless @cipher_id == 0 || session.is_anonymous || session.is_guest
             response.session_flags.guest = session.is_guest
           elsif gss_result.nt_status == WindowsError::NTStatus::STATUS_MORE_PROCESSING_REQUIRED && @dialect == '0x0311'
             update_preauth_hash(response)

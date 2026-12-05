@@ -143,6 +143,53 @@ RSpec.describe RubySMB::Server::ServerClient do
     end
   end
 
+  describe '#do_session_setup_smb2' do
+    let(:authenticator) { server_client.instance_variable_get(:@gss_authenticator) }
+
+    before(:each) do
+      server_client.instance_variable_set(:@dialect, '0x0300')
+      server_client.instance_variable_set(:@smb2_related_operations_state, {})
+      server_client.instance_variable_set(:@cipher_id, RubySMB::SMB2::EncryptionCapabilities::AES_128_GCM)
+    end
+
+    def session_setup(identity, is_guest, key)
+      result = RubySMB::Gss::Provider::Result.new(nil, WindowsError::NTStatus::STATUS_SUCCESS, identity, is_guest)
+      allow(authenticator).to receive(:process).and_return(result)
+      allow(authenticator).to receive(:session_key).and_return(key)
+      request = RubySMB::SMB2::Packet::SessionSetupRequest.new
+      request.smb2_header.session_id = 0
+      server_client.send(:do_session_setup_smb2, request, RubySMB::Server::Session.new(0))
+    end
+
+    it 'does not set encrypt_data for a guest session' do
+      response = session_setup('GUEST\\nobody', true, "\x00".b * 16)
+      expect(response.session_flags.encrypt_data).to eq 0
+      expect(response.session_flags.guest).to eq 1
+    end
+
+    it 'does not set encrypt_data for an anonymous session' do
+      response = session_setup(RubySMB::Gss::Provider::IDENTITY_ANONYMOUS, false, "\x00".b * 16)
+      expect(response.session_flags.encrypt_data).to eq 0
+    end
+
+    it 'sets encrypt_data for a valid user session' do
+      response = session_setup('WORKGROUP\\alice', false, "\x11".b * 16)
+      expect(response.session_flags.encrypt_data).to eq 1
+    end
+
+    it 'keeps the negotiated cipher after a guest session' do
+      session_setup('GUEST\\nobody', true, "\x00".b * 16)
+      expect(server_client.instance_variable_get(:@cipher_id)).to eq RubySMB::SMB2::EncryptionCapabilities::AES_128_GCM
+    end
+
+    it 'sets encrypt_data for a valid user session that follows a guest session on the same connection' do
+      session_setup('GUEST\\nobody', true, "\x00".b * 16)
+      response = session_setup('WORKGROUP\\alice', false, "\x11".b * 16)
+      expect(response.session_flags.encrypt_data).to eq 1
+      expect(response.session_flags.guest).to eq 0
+    end
+  end
+
   describe '#update_preauth_hash' do
     it 'raises an EncryptionError exception if the preauth integrity hash algorithm is not known' do
       expect { server_client.update_preauth_hash('Test') }.to raise_error(
