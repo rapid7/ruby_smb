@@ -132,6 +132,24 @@ RSpec.describe RubySMB::SMB1::Packet::Trans2::FindNext2Response do
       packet.results(FindFileFullDirectoryInfo, unicode: false)
     end
 
+    context 'with SMB_INFO_STANDARD entries, which have no NextEntryOffset' do
+      let(:info_standard) { RubySMB::SMB1::Packet::Trans2::FindInformationLevel::FindInfoStandard }
+
+      def build_entry(name, size)
+        entry = info_standard.new
+        entry.data_size = size
+        entry.file_name = name
+        entry.to_binary_s
+      end
+
+      it 'returns the sequential entries, skipping the null pad between them' do
+        packet.data_block.trans2_data.buffer = build_entry('foo.txt', 100) + "\x00" + build_entry('barbaz', 200)
+        results = packet.results(info_standard, unicode: false)
+        expect(results.map { |r| r.file_name.to_s }).to eq(['foo.txt', 'barbaz'])
+        expect(results.map(&:data_size)).to eq([100, 200])
+      end
+    end
+
     context 'when the File Information is not a valid' do
       it 'raises an InvalidPacket exception' do
         packet.data_block.trans2_data.buffer = names1.to_binary_s

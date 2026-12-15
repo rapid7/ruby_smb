@@ -47,11 +47,17 @@ module RubySMB
           def win9x_trans2_overrides(raw_response)
             declared_data = parameter_block.data_count.to_i
             parsed_data   = data_block.trans2_data.buffer.to_binary_s.bytesize
-            return [nil, nil] if declared_data.zero? || parsed_data == declared_data
+            param_offset  = parameter_block.parameter_offset.to_i
+            param_count   = parameter_block.parameter_count.to_i
+            data_offset   = parameter_block.data_offset.to_i
 
-            param_offset = parameter_block.parameter_offset.to_i
-            param_count  = parameter_block.parameter_count.to_i
-            data_offset  = parameter_block.data_offset.to_i
+            # The parameters can be misplaced even when the data happens to line
+            # up (e.g. Win98 FIND_NEXT2: parameters at offset 55 instead of the
+            # aligned 56, data at 64 either way), so check both sections.
+            data_misplaced   = !declared_data.zero? && parsed_data != declared_data
+            params_misplaced = !param_count.zero? && data_block.trans2_parameters.abs_offset != param_offset
+            return [nil, nil] unless data_misplaced || params_misplaced
+
             return [nil, nil] if raw_response.bytesize < data_offset + declared_data
             return [nil, nil] if raw_response.bytesize < param_offset + param_count
 

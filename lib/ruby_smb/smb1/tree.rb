@@ -159,7 +159,7 @@ module RubySMB
         while eos.zero? && last
           find_next_request = RubySMB::SMB1::Packet::Trans2::FindNext2Request.new
           find_next_request = set_header_fields(find_next_request)
-          find_next_request.smb_header.flags2.unicode   = 1 if unicode
+          find_next_request.smb_header.flags2.unicode   = 1 if unicode && !info_standard
 
           t2_params                             = find_next_request.data_block.trans2_parameters
           t2_params.sid                         = sid
@@ -167,7 +167,7 @@ module RubySMB
           t2_params.flags.resume_keys           = 0
           t2_params.information_level           = type::CLASS_LEVEL
           t2_params.filename                    = last
-          t2_params.search_count                = 10
+          t2_params.search_count                = info_standard ? 255 : 10
 
           find_next_request = set_find_params(find_next_request)
 
@@ -184,11 +184,16 @@ module RubySMB
             raise RubySMB::Error::UnexpectedStatusCode, response.status_code
           end
 
-          batch = response.results(type, unicode: unicode)
+          t2p_override, t2d_override = response.win9x_trans2_overrides(raw_response)
+          batch = if t2d_override
+                    response.results(type, unicode: unicode, buffer: t2d_override)
+                  else
+                    response.results(type, unicode: unicode)
+                  end
           break if batch.empty?
 
           results += batch
-          eos   = response.data_block.trans2_parameters.eos
+          eos   = (t2p_override || response.data_block.trans2_parameters).eos
           last  = results.last.file_name
         end
 
