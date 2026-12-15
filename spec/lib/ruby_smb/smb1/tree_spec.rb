@@ -543,6 +543,83 @@ RSpec.describe RubySMB::SMB1::Tree do
         expect(tree.list(type: info_standard)).to eq([])
       end
 
+      context 'when the search continues with FIND_NEXT2' do
+        def build_find_next2_raw(blob)
+          packet = RubySMB::SMB1::Packet::Trans2::FindNext2Response.new
+          packet.data_block.trans2_parameters.eos = 1
+          packet.data_block.trans2_data.buffer = blob
+          packet.to_binary_s
+        end
+
+        let(:find_first2_raw) do
+          packet = RubySMB::SMB1::Packet::Trans2::FindFirst2Response.new
+          packet.data_block.trans2_parameters.eos = 0
+          packet.data_block.trans2_data.buffer = build_info_standard_entry(name: 'first.txt', size: 1, pad_after: true)
+          packet.to_binary_s
+        end
+        let(:find_next2_blob) do
+          build_info_standard_entry(name: 'second.txt', size: 2, pad_after: true) +
+            build_info_standard_entry(name: 'third.txt', size: 3)
+        end
+        let(:find_next2_requests) { [] }
+
+        before :each do
+          allow(RubySMB::SMB1::Packet::Trans2::FindNext2Request).to receive(:new).and_call_original
+          allow(RubySMB::SMB1::Packet::Trans2::FindNext2Response).to receive(:read).and_call_original
+          allow(client).to receive(:send_recv) do |packet|
+            if packet.is_a?(RubySMB::SMB1::Packet::Trans2::FindNext2Request)
+              find_next2_requests << packet
+              build_find_next2_raw(find_next2_blob)
+            else
+              find_first2_raw
+            end
+          end
+        end
+
+        it 'parses the sequential SMB_INFO_STANDARD entries of the FIND_NEXT2 response' do
+          results = tree.list(type: info_standard)
+          expect(results.map { |r| r.file_name.to_s }).to eq(['first.txt', 'second.txt', 'third.txt'])
+          expect(results.last.data_size).to eq 3
+        end
+
+        it 'turns unicode off and raises search_count to 255 in the FIND_NEXT2 request' do
+          tree.list(type: info_standard)
+          expect(find_next2_requests.length).to eq 1
+          expect(find_next2_requests.first.smb_header.flags2.unicode).to eq 0
+          expect(find_next2_requests.first.data_block.trans2_parameters.search_count).to eq 255
+        end
+
+        context 'against a Win9x-era server that omits the pad before the FIND_NEXT2 parameters only' do
+          # Wire layout observed on Windows 98: parameter_offset=55 (no pad1, BinData
+          # expects 56) but data_offset=64 is aligned, so the data buffer parses at the
+          # expected length while every FIND_NEXT2 parameter, eos included, is shifted
+          # by one byte. Reading eos=0 instead of 1 made Tree#list send another
+          # FIND_NEXT2 on a search the server had already closed (ERRbadfid).
+          let(:find_next2_blob) { build_info_standard_entry(name: 'second.txt', size: 2) }
+
+          def build_find_next2_raw(blob)
+            # The real server answers ERRbadfid here, as the search is already closed
+            raise 'FIND_NEXT2 sent after the end of the search' if find_next2_requests.length > 1
+
+            parameter_offset = 55
+            data_offset      = 64
+            smb_header  = "\xffSMB\x32".b + "\x00".b * 4 + "\x98".b + "\x03\x60".b + ("\x00".b * 20)
+            param_block = [8, blob.bytesize, 0, 8, parameter_offset, 0,
+                           blob.bytesize, data_offset, 0, 0].pack('v*')
+            trans2_params = [1, 1, 0, 0].pack('v*') # search_count, eos, ea_error_offset, last_name_offset
+            byte_count_value = 8 + 1 + blob.bytesize # params + 1 pad2 + data
+            smb_header + [10].pack('C') + param_block +
+              [byte_count_value].pack('v') + trans2_params + "\x00".b + blob
+          end
+
+          it 'reads eos from the server-reported parameter_offset and stops the search' do
+            results = tree.list(type: info_standard)
+            expect(find_next2_requests.length).to eq 1
+            expect(results.map { |r| r.file_name.to_s }).to eq(['first.txt', 'second.txt'])
+          end
+        end
+      end
+
       context 'against a Win9x-era server that omits the trans2 4-byte alignment pad' do
         # Wire layout: word_count=10 (no setup section), parameter_offset=55
         # points right after byte_count (no pad1), data_offset=66 points after
