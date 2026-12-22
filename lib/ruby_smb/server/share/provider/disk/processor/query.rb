@@ -241,16 +241,15 @@ module RubySMB
 
                 case request.data_block.trans2_parameters.information_level
                 when SMB1::Packet::Trans2::QueryInformationLevel::SMB_QUERY_FILE_BASIC_INFO
-                  info = SMB1::Packet::Trans2::QueryInformationLevel::QueryFileBasicInfo.new
-                  set_common_timestamps(info, local_path)
-                  info.ext_file_attributes.directory = local_path.directory? ? 1 : 0
-                  info.ext_file_attributes.read_only = !local_path.writable? ? 1 : 0
-                  info.ext_file_attributes.normal = (local_path.file? && local_path.writable?) ? 1 : 0
+                  info = build_smb1_file_basic_info(local_path)
                 when SMB1::Packet::Trans2::QueryInformationLevel::SMB_QUERY_FILE_STANDARD_INFO
-                  info = SMB1::Packet::Trans2::QueryInformationLevel::QueryFileStandardInfo.new
-                  info.end_of_file = local_path.size
-                  info.allocation_size = get_allocation_size(local_path)
-                  info.directory = local_path.directory? ? 1 : 0
+                  info = build_smb1_file_standard_info(local_path)
+                when SMB1::Packet::Trans2::QueryInformationLevel::SMB_QUERY_FILE_ALL_INFO
+                  info = SMB1::Packet::Trans2::QueryInformationLevel::QueryFileAllInfo.new(
+                    basic_info: build_smb1_file_basic_info(local_path),
+                    standard_info: build_smb1_file_standard_info(local_path),
+                    file_name: local_path.basename.to_s
+                  )
                 else
                   level = request.data_block.trans2_parameters.information_level
                   logger.warn("Can not handle TRANSACTION2 QUERY request for information level #{level} (#{SMB1::Packet::Trans2::QueryInformationLevel.name(level)})")
@@ -259,6 +258,23 @@ module RubySMB
 
                 response.data_block.trans2_data.buffer = info.to_binary_s
                 response
+              end
+
+              def build_smb1_file_basic_info(local_path)
+                info = SMB1::Packet::Trans2::QueryInformationLevel::QueryFileBasicInfo.new
+                set_common_timestamps(info, local_path)
+                info.ext_file_attributes.directory = local_path.directory? ? 1 : 0
+                info.ext_file_attributes.read_only = !local_path.writable? ? 1 : 0
+                info.ext_file_attributes.normal = (local_path.file? && local_path.writable?) ? 1 : 0
+                info
+              end
+
+              def build_smb1_file_standard_info(local_path)
+                info = SMB1::Packet::Trans2::QueryInformationLevel::QueryFileStandardInfo.new
+                info.end_of_file = local_path.size
+                info.allocation_size = get_allocation_size(local_path)
+                info.directory = local_path.directory? ? 1 : 0
+                info
               end
 
               def transaction2_smb1_query_file_information(request)

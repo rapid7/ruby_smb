@@ -55,6 +55,7 @@ module RubySMB
 
           require 'ruby_smb/smb1/packet/trans2/query_information_level/query_file_basic_info'
           require 'ruby_smb/smb1/packet/trans2/query_information_level/query_file_standard_info'
+          require 'ruby_smb/smb1/packet/trans2/query_information_level/query_file_all_info'
         end
       end
     end
