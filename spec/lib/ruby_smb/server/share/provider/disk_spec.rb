@@ -58,4 +58,48 @@ RSpec.describe RubySMB::Server::Share::Provider::Disk::Processor do
       end
     end
   end
+
+  describe '#do_transactions2_smb1' do
+    include_context 'with a default internal encoding'
+
+    let(:local_path) { Pathname.new(__FILE__) }
+    let(:share_provider) { RubySMB::Server::Share::Provider::Disk.new('share', local_path.dirname.to_s) }
+
+    context 'when querying SMB_QUERY_FILE_ALL_INFO' do
+      let(:request) do
+        packet = RubySMB::SMB1::Packet::Trans2::QueryPathInformationRequest.new
+        packet.smb_header.flags2.unicode = 1
+        packet.data_block.trans2_parameters.information_level = RubySMB::SMB1::Packet::Trans2::QueryInformationLevel::SMB_QUERY_FILE_ALL_INFO
+        packet
+      end
+      let(:info) do
+        response = share_processor.do_transactions2_smb1(request)
+        expect(response.smb_header.nt_status).to eq WindowsError::NTStatus::STATUS_SUCCESS
+        RubySMB::SMB1::Packet::Trans2::QueryInformationLevel::QueryFileAllInfo.read(response.data_block.trans2_data.buffer)
+      end
+
+      it 'returns the information for a file' do
+        request.data_block.trans2_parameters.filename = local_path.basename.to_s
+        expect(info.standard_info.end_of_file).to eq local_path.size
+        expect(info.standard_info.directory).to eq 0
+        expect(info.basic_info.ext_file_attributes.directory).to eq 0
+        expect(info.basic_info.last_write.to_time.to_i).to eq local_path.mtime.to_i
+        expect(info.file_name).to eq local_path.basename.to_s.encode('UTF-16LE')
+      end
+
+      it 'returns the information for a directory' do
+        request.data_block.trans2_parameters.filename = 'virtual_disk'
+        expect(info.standard_info.directory).to eq 1
+        expect(info.basic_info.ext_file_attributes.directory).to eq 1
+      end
+
+      it 'places the fields at the offsets defined by MS-CIFS' do
+        info = RubySMB::SMB1::Packet::Trans2::QueryInformationLevel::QueryFileAllInfo.new(file_name: 'test')
+        expect(info.standard_info.abs_offset).to eq 40
+        expect(info.ea_size.abs_offset).to eq 64
+        expect(info.file_name_length).to eq 8
+        expect(info.file_name.abs_offset).to eq 72
+      end
+    end
+  end
 end

@@ -143,6 +143,41 @@ RSpec.describe RubySMB::Server::ServerClient do
     end
   end
 
+  describe '#do_tree_connect_smb1' do
+    include_context 'with a default internal encoding'
+
+    let(:session) { RubySMB::Server::Session.new(rand(1..0xfffe)) }
+
+    before(:each) do
+      server.add_share(RubySMB::Server::Share::Provider::Disk.new('home', Dir.getwd))
+    end
+
+    def tree_connect(path, unicode:)
+      request = RubySMB::SMB1::Packet::TreeConnectRequest.new
+      request.smb_header.flags2.unicode = unicode
+      request.data_block.path = path
+      # use the binary representation to get the same string encodings that a client's request would have
+      server_client.do_tree_connect_smb1(request.class.read(request.to_binary_s), session)
+    end
+
+    { 'unicode' => 1, 'non-unicode' => 0 }.each do |description, unicode|
+      context "when the client is #{description}" do
+        it 'connects to the share' do
+          response = tree_connect('\\\\127.0.0.1\\HOME', unicode: unicode)
+          expect(response).to be_a RubySMB::SMB1::Packet::TreeConnectResponse
+          expect(response.smb_header.nt_status).to eq WindowsError::NTStatus::STATUS_SUCCESS
+          expect(session.tree_connect_table[response.smb_header.tid].provider.name).to eq 'home'
+        end
+
+        it 'returns an error when the share does not exist' do
+          response = tree_connect('\\\\127.0.0.1\\missing', unicode: unicode)
+          expect(response.smb_header.nt_status).to eq WindowsError::NTStatus::STATUS_OBJECT_PATH_NOT_FOUND
+          expect(session.tree_connect_table).to be_empty
+        end
+      end
+    end
+  end
+
   describe '#update_preauth_hash' do
     it 'raises an EncryptionError exception if the preauth integrity hash algorithm is not known' do
       expect { server_client.update_preauth_hash('Test') }.to raise_error(
